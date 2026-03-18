@@ -345,7 +345,7 @@ function animateSwipe(dir) {
   setTimeout(() => {
     questionCard.classList.remove(`swipe-${dir}`);
     renderQuestion();
-    questionCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    questionCard.scrollTop = 0;
   }, 140);
 }
 
