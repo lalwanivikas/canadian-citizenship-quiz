@@ -1,0 +1,7 @@
+data/raw/
+*.webm
+*.mp3
+*.pyc
+__pycache__/
+.DS_Store
+uv.lock
