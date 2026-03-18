@@ -1,370 +1,470 @@
-const body = document.body;
-const notice = document.getElementById("app-notice");
-const titleNode = document.getElementById("quiz-title");
-const descriptionNode = document.getElementById("quiz-description");
-const grid = document.getElementById("question-grid");
-const chapterFilter = document.getElementById("chapter-filter");
-const statusFilter = document.getElementById("status-filter");
-const questionSearch = document.getElementById("question-search");
-const visibleCount = document.getElementById("visible-count");
-const questionBadge = document.getElementById("question-badge");
-const questionTitle = document.getElementById("question-title");
-const sectionLabel = document.getElementById("section-label");
-const optionList = document.getElementById("option-list");
-const statusBadge = document.getElementById("status-badge");
-const feedback = document.getElementById("feedback");
-const totalValue = document.getElementById("total-value");
-const scoreValue = document.getElementById("score-value");
-const answeredValue = document.getElementById("answered-value");
-const progressBar = document.getElementById("progress-bar");
-const summary = document.getElementById("summary");
-const summaryText = document.getElementById("summary-text");
-const checkButton = document.getElementById("check-button");
-const nextButton = document.getElementById("next-button");
-const prevButton = document.getElementById("prev-button");
-const restartButton = document.getElementById("restart-button");
-const jumpFirstButton = document.getElementById("jump-first");
-
+/* ===== STATE ===== */
 let quiz = null;
-let storageKey = null;
+let sections = [];
+let activeQuestions = [];
 let answers = new Map();
 let questionsById = new Map();
-let currentQuestionId = null;
+let currentIndex = 0;
+let streak = 0;
+let bestStreak = 0;
+let activeMode = null;
+let activeSectionTitle = null;
 
-function setControlsDisabled(disabled) {
-  chapterFilter.disabled = disabled;
-  statusFilter.disabled = disabled;
-  questionSearch.disabled = disabled;
-  checkButton.disabled = disabled;
-  nextButton.disabled = disabled;
-  prevButton.disabled = disabled;
-  restartButton.disabled = disabled;
-  jumpFirstButton.disabled = disabled;
-}
+const STORAGE_KEY = "cit-quiz-progress";
 
+/* ===== DOM ===== */
+const $ = (id) => document.getElementById(id);
+
+const sectionScreen = $("section-screen");
+const quizScreen = $("quiz-screen");
+const sectionGrid = $("section-grid");
+const landingSubtitle = $("landing-subtitle");
+const landingStats = $("landing-stats");
+
+const navSectionTitle = $("nav-section-title");
+const navProgress = $("nav-progress");
+const streakBadge = $("streak-badge");
+const progressFill = $("progress-fill");
+const questionCard = $("question-card");
+const qNumber = $("q-number");
+const questionTitle = $("question-title");
+const optionList = $("option-list");
+const feedbackEl = $("feedback");
+const prevButton = $("prev-button");
+const nextButton = $("next-button");
+const cardCounter = $("card-counter");
+const questionDots = $("question-dots");
+
+/* ===== PERSISTENCE ===== */
 function loadState() {
-  try {
-    return JSON.parse(localStorage.getItem(storageKey) || "{}");
-  } catch (_error) {
-    return {};
-  }
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); }
+  catch { return {}; }
 }
 
 function persistState() {
-  if (!storageKey) {
-    return;
-  }
-  const payload = {
-    currentQuestionId,
-    answers: Object.fromEntries(answers),
-  };
-  localStorage.setItem(storageKey, JSON.stringify(payload));
+  const payload = { answers: Object.fromEntries(answers), streak, bestStreak };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
 }
 
-function getScore() {
-  return quiz.questions.filter((question) => answers.get(question.id)?.correct).length;
+function restoreState() {
+  const state = loadState();
+  answers = new Map(Object.entries(state.answers || {}));
+  streak = state.streak || 0;
+  bestStreak = state.bestStreak || 0;
 }
 
-function getVisibleQuestions() {
-  const chapterValue = chapterFilter.value || "all";
-  const statusValue = statusFilter.value || "all";
-  const query = questionSearch.value.trim().toLowerCase();
+/* ===== SECTIONS ===== */
+function buildSections() {
+  const map = new Map();
+  quiz.questions.forEach((q) => {
+    if (!map.has(q.section_title)) map.set(q.section_title, []);
+    map.get(q.section_title).push(q);
+  });
+  sections = Array.from(map.entries()).map(([title, questions]) => ({ title, questions }));
+}
 
-  return quiz.questions.filter((question) => {
-    if (chapterValue !== "all" && question.section_title !== chapterValue) {
-      return false;
-    }
+function getSectionStats(section) {
+  let correct = 0, answered = 0;
+  section.questions.forEach((q) => {
+    const a = answers.get(q.id);
+    if (a) { answered++; if (a.correct) correct++; }
+  });
+  return { total: section.questions.length, correct, answered };
+}
 
-    const record = answers.get(question.id);
-    if (statusValue === "unanswered" && record) {
-      return false;
-    }
-    if (statusValue === "correct" && !record?.correct) {
-      return false;
-    }
-    if (statusValue === "incorrect" && (!record || record.correct)) {
-      return false;
-    }
+function getOverallStats() {
+  let correct = 0, answered = 0;
+  quiz.questions.forEach((q) => {
+    const a = answers.get(q.id);
+    if (a) { answered++; if (a.correct) correct++; }
+  });
+  return { total: quiz.questions.length, correct, answered };
+}
 
-    if (!query) {
-      return true;
-    }
-
-    if (/^\d+$/.test(query)) {
-      return String(question.question_number) === query;
-    }
-
-    const haystack = [
-      question.question,
-      question.section_title,
-      ...question.options.map((option) => option.text),
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(query);
+function getMistakes() {
+  return quiz.questions.filter((q) => {
+    const a = answers.get(q.id);
+    return a && !a.correct;
   });
 }
 
-function getCurrentQuestion(visibleQuestions) {
-  const visible = visibleQuestions.length ? visibleQuestions : quiz.questions;
-  if (!visible.length) {
-    return null;
-  }
-  const current = visible.find((question) => question.id === currentQuestionId);
-  if (current) {
-    return current;
-  }
-  currentQuestionId = visible[0].id;
+/* ===== RENDER: LANDING ===== */
+function renderLanding() {
+  sectionScreen.classList.remove("hidden");
+  quizScreen.classList.add("hidden");
+
+  const overall = getOverallStats();
+  const mistakes = getMistakes();
+
+  landingSubtitle.textContent = `${quiz.questions.length} questions across ${sections.length} chapters`;
+
+  landingStats.innerHTML = `
+    <div><strong>${overall.correct}</strong> correct</div>
+    <div><strong>${overall.answered}</strong> answered</div>
+    <div><strong>${mistakes.length}</strong> mistakes</div>
+  `;
+
+  $("mistakes-btn").textContent = `Mistakes Only (${mistakes.length})`;
+  $("mistakes-btn").disabled = mistakes.length === 0;
+
+  sectionGrid.innerHTML = "";
+  sections.forEach((section) => {
+    const stats = getSectionStats(section);
+    const pct = stats.total ? Math.round((stats.correct / stats.total) * 100) : 0;
+    const circumference = 2 * Math.PI * 20;
+    const offset = circumference - (pct / 100) * circumference;
+    const allCorrect = stats.correct === stats.total && stats.total > 0;
+
+    const card = document.createElement("div");
+    card.className = `section-card${allCorrect ? " completed" : ""}`;
+    card.innerHTML = `
+      <div class="section-card-body">
+        <div class="section-card-title">${section.title}</div>
+        <div class="section-card-meta">${stats.correct}/${stats.total} correct &middot; ${stats.total - stats.answered} remaining</div>
+      </div>
+      <div class="section-card-actions">
+        <div class="section-card-ring">
+          <svg viewBox="0 0 48 48">
+            <circle class="ring-bg" cx="24" cy="24" r="20"/>
+            <circle class="ring-fill" cx="24" cy="24" r="20"
+              stroke-dasharray="${circumference}"
+              stroke-dashoffset="${offset}"/>
+          </svg>
+          <div class="ring-label">${pct}%</div>
+        </div>
+        ${stats.answered > 0 ? `<button class="section-reset-btn" aria-label="Reset ${section.title}">↻</button>` : ""}
+      </div>
+    `;
+    card.querySelector(".section-card-body").addEventListener("click", () => startSection(section.title));
+    const resetBtn = card.querySelector(".section-reset-btn");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetSection(section);
+      });
+    }
+    sectionGrid.appendChild(card);
+  });
+}
+
+/* ===== RESET HELPERS ===== */
+function resetSection(section) {
+  if (!confirm(`Reset progress for "${section.title}"?`)) return;
+  section.questions.forEach((q) => answers.delete(q.id));
   persistState();
-  return visible[0];
+  renderLanding();
 }
 
-function updateSummary() {
-  const answeredCount = answers.size;
-  const score = getScore();
-  const percent = quiz.questions.length === 0
-    ? 0
-    : Math.round((score / quiz.questions.length) * 100);
-
-  totalValue.textContent = String(quiz.questions.length);
-  scoreValue.textContent = String(score);
-  answeredValue.textContent = String(answeredCount);
-  progressBar.style.width = `${(answeredCount / quiz.questions.length) * 100 || 0}%`;
-  summary.classList.toggle("hidden", answeredCount !== quiz.questions.length);
-  summaryText.textContent =
-    answeredCount === quiz.questions.length
-      ? `You answered ${score} of ${quiz.questions.length} correctly (${percent}%).`
-      : "";
+function resetSession() {
+  if (!confirm("Reset progress for this session?")) return;
+  activeQuestions.forEach((q) => answers.delete(q.id));
+  streak = 0;
+  currentIndex = 0;
+  persistState();
+  renderQuestion();
+  renderDots();
 }
 
-function renderFilters() {
-  const chapters = Array.from(new Set(quiz.questions.map((question) => question.section_title)));
-  chapterFilter.innerHTML = "";
-
-  const allOption = document.createElement("option");
-  allOption.value = "all";
-  allOption.textContent = "All chapters";
-  chapterFilter.appendChild(allOption);
-
-  chapters.forEach((chapter) => {
-    const option = document.createElement("option");
-    option.value = chapter;
-    option.textContent = chapter;
-    chapterFilter.appendChild(option);
-  });
-
-  chapterFilter.value = "all";
+/* ===== START QUIZ MODES ===== */
+function startSection(title) {
+  const section = sections.find((s) => s.title === title);
+  if (!section) return;
+  activeMode = "section";
+  activeSectionTitle = title;
+  activeQuestions = section.questions;
+  currentIndex = findFirstUnanswered(activeQuestions);
+  showQuizScreen(title);
 }
 
-function renderGrid(visibleQuestions) {
-  grid.innerHTML = "";
-  visibleCount.textContent = `${visibleQuestions.length} visible`;
-
-  visibleQuestions.forEach((question) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "question-chip";
-    if (question.id === currentQuestionId) {
-      button.classList.add("active");
-    }
-    const record = answers.get(question.id);
-    if (record?.correct) {
-      button.classList.add("correct");
-    } else if (record && !record.correct) {
-      button.classList.add("incorrect");
-    }
-    button.textContent = String(question.question_number);
-    button.title = question.question;
-    button.addEventListener("click", () => {
-      currentQuestionId = question.id;
-      persistState();
-      renderQuestion();
-    });
-    grid.appendChild(button);
-  });
+function startAll() {
+  activeMode = "all";
+  activeSectionTitle = null;
+  activeQuestions = quiz.questions;
+  currentIndex = findFirstUnanswered(activeQuestions);
+  showQuizScreen("All Questions");
 }
 
+function startMistakes() {
+  const mistakes = getMistakes();
+  if (!mistakes.length) return;
+  mistakes.forEach((q) => answers.delete(q.id));
+  persistState();
+  activeMode = "mistakes";
+  activeSectionTitle = null;
+  activeQuestions = mistakes;
+  currentIndex = 0;
+  streak = 0;
+  showQuizScreen("Mistakes Only");
+}
+
+function findFirstUnanswered(questions) {
+  const idx = questions.findIndex((q) => !answers.has(q.id));
+  return idx === -1 ? 0 : idx;
+}
+
+function showQuizScreen(title) {
+  sectionScreen.classList.add("hidden");
+  quizScreen.classList.remove("hidden");
+  navSectionTitle.textContent = title;
+  renderQuestion();
+  renderDots();
+  window.scrollTo(0, 0);
+}
+
+/* ===== RENDER: QUESTION ===== */
 function renderQuestion() {
-  const visibleQuestions = getVisibleQuestions();
-  const question = getCurrentQuestion(visibleQuestions);
-  renderGrid(visibleQuestions);
-  updateSummary();
+  if (!activeQuestions.length) return;
+  const q = activeQuestions[currentIndex];
+  const record = answers.get(q.id);
 
-  if (!question) {
-    questionBadge.textContent = "No questions match this filter";
-    sectionLabel.textContent = "";
-    questionTitle.textContent = "Adjust the chapter, status, or search filters.";
-    optionList.innerHTML = "";
-    statusBadge.textContent = "Filtered out";
-    feedback.className = "feedback";
-    feedback.textContent = "";
-    return;
-  }
+  qNumber.textContent = `Q${q.question_number}`;
+  questionTitle.textContent = q.question;
 
-  const record = answers.get(question.id);
-  const visibleIndex = visibleQuestions.findIndex((item) => item.id === question.id);
-  questionBadge.textContent = `Question ${question.question_number} • visible ${visibleIndex + 1} of ${visibleQuestions.length}`;
-  sectionLabel.textContent = question.section_title;
-  questionTitle.textContent = question.question;
-  statusBadge.textContent = record
-    ? (record.correct ? "Answered correctly" : "Answered incorrectly")
-    : "Choose an answer";
+  // Progress bar
+  const correctCount = activeQuestions.filter((q) => answers.get(q.id)?.correct).length;
+  const pct = activeQuestions.length ? (correctCount / activeQuestions.length) * 100 : 0;
+  progressFill.style.width = `${pct}%`;
+  navProgress.textContent = `${correctCount}/${activeQuestions.length} correct`;
+  cardCounter.textContent = `${currentIndex + 1} / ${activeQuestions.length}`;
 
+  // Streak
+  updateStreakDisplay();
+
+  // Options
   optionList.innerHTML = "";
-  question.options.forEach((option) => {
+  q.options.forEach((opt) => {
     const label = document.createElement("label");
     label.className = "option";
 
     const input = document.createElement("input");
     input.type = "radio";
     input.name = "choice";
-    input.value = option.id;
-    input.checked = record?.selectedOptionId === option.id;
-    input.disabled = Boolean(record);
+    input.value = opt.id;
 
-    const copy = document.createElement("div");
-    copy.innerHTML = `<strong>${option.id}.</strong> ${option.text}`;
+    const marker = document.createElement("div");
+    marker.className = "option-marker";
+    marker.textContent = opt.id;
+
+    const text = document.createElement("div");
+    text.className = "option-text";
+    text.textContent = opt.text;
 
     label.appendChild(input);
-    label.appendChild(copy);
+    label.appendChild(marker);
+    label.appendChild(text);
 
     if (record) {
-      if (option.id === question.correct_option_id) {
+      // Already answered — show result state
+      label.classList.add("locked");
+      input.disabled = true;
+      if (opt.id === q.correct_option_id) {
         label.classList.add("correct");
-      } else if (record.selectedOptionId === option.id) {
+      } else if (record.selectedOptionId === opt.id && !record.correct) {
         label.classList.add("incorrect");
+      } else {
+        label.classList.add("dimmed");
       }
+    } else {
+      // Tap to answer immediately
+      label.addEventListener("click", (e) => {
+        e.preventDefault();
+        answerQuestion(opt.id);
+      });
     }
 
     optionList.appendChild(label);
   });
 
+  // Feedback
   if (record) {
-    feedback.className = `feedback ${record.correct ? "good" : "bad"}`;
-    feedback.innerHTML = `
-      <strong>${record.correct ? "Correct." : "Not quite."}</strong>
-      <div>${question.explanation || "No explanation available."}</div>
-    `;
+    feedbackEl.className = `feedback ${record.correct ? "good" : "bad"}`;
+    feedbackEl.innerHTML = `<strong>${record.correct ? "Correct!" : "Incorrect"}</strong> ${q.explanation || ""}`;
   } else {
-    feedback.className = "feedback";
-    feedback.textContent = "";
+    feedbackEl.className = "feedback";
+    feedbackEl.innerHTML = "";
   }
+
+  // Update dots
+  updateDotStates();
 }
 
-function moveQuestion(direction) {
-  const visibleQuestions = getVisibleQuestions();
-  if (!visibleQuestions.length) {
-    return;
+/* ===== ANSWER (tap to answer — no check button) ===== */
+function answerQuestion(optionId) {
+  const q = activeQuestions[currentIndex];
+  if (answers.has(q.id)) return;
+
+  const correct = optionId === q.correct_option_id;
+  answers.set(q.id, { selectedOptionId: optionId, correct });
+
+  if (correct) {
+    streak++;
+    if (streak > bestStreak) bestStreak = streak;
+    questionCard.classList.add("pop");
+  } else {
+    streak = 0;
+    questionCard.classList.add("shake");
   }
-  const currentIndex = visibleQuestions.findIndex((question) => question.id === currentQuestionId);
-  const safeIndex = currentIndex === -1 ? 0 : currentIndex;
-  const nextIndex = (safeIndex + direction + visibleQuestions.length) % visibleQuestions.length;
-  currentQuestionId = visibleQuestions[nextIndex].id;
+
+  setTimeout(() => questionCard.classList.remove("pop", "shake"), 400);
+
   persistState();
   renderQuestion();
+
+  // Auto-advance on correct after a short pause
+  if (correct && currentIndex < activeQuestions.length - 1) {
+    setTimeout(() => {
+      if (answers.get(q.id)?.correct) moveNext();
+    }, 1000);
+  }
 }
 
+/* ===== NAVIGATION ===== */
+function moveNext() {
+  if (currentIndex < activeQuestions.length - 1) {
+    currentIndex++;
+    animateSwipe("left");
+  }
+}
+
+function movePrev() {
+  if (currentIndex > 0) {
+    currentIndex--;
+    animateSwipe("right");
+  }
+}
+
+function goToQuestion(idx) {
+  if (idx === currentIndex) return;
+  const dir = idx > currentIndex ? "left" : "right";
+  currentIndex = idx;
+  animateSwipe(dir);
+}
+
+function animateSwipe(dir) {
+  questionCard.classList.add(`swipe-${dir}`);
+  setTimeout(() => {
+    questionCard.classList.remove(`swipe-${dir}`);
+    renderQuestion();
+    questionCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 140);
+}
+
+/* ===== STREAK ===== */
+function updateStreakDisplay() {
+  if (streak >= 2) {
+    streakBadge.classList.remove("hidden");
+    streakBadge.textContent = `${streak} streak`;
+  } else {
+    streakBadge.classList.add("hidden");
+  }
+}
+
+/* ===== DOTS ===== */
+function renderDots() {
+  questionDots.innerHTML = "";
+  activeQuestions.forEach((q, i) => {
+    const dot = document.createElement("button");
+    dot.className = "dot";
+    dot.setAttribute("aria-label", `Question ${q.question_number}`);
+    dot.addEventListener("click", () => goToQuestion(i));
+    questionDots.appendChild(dot);
+  });
+  updateDotStates();
+}
+
+function updateDotStates() {
+  const dots = questionDots.querySelectorAll(".dot");
+  dots.forEach((dot, i) => {
+    dot.classList.remove("active", "correct", "incorrect");
+    if (i === currentIndex) dot.classList.add("active");
+    const record = answers.get(activeQuestions[i].id);
+    if (record?.correct) dot.classList.add("correct");
+    else if (record && !record.correct) dot.classList.add("incorrect");
+  });
+}
+
+/* ===== SWIPE GESTURE ===== */
+function setupSwipe() {
+  let startX = 0, startY = 0, tracking = false;
+
+  questionCard.addEventListener("touchstart", (e) => {
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+
+  questionCard.addEventListener("touchend", (e) => {
+    if (!tracking) return;
+    tracking = false;
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      if (dx < 0) moveNext();
+      else movePrev();
+    }
+  }, { passive: true });
+}
+
+/* ===== KEYBOARD NAV ===== */
+function setupKeyboard() {
+  window.addEventListener("keydown", (e) => {
+    if (quizScreen.classList.contains("hidden")) return;
+    if (e.key === "ArrowRight") moveNext();
+    else if (e.key === "ArrowLeft") movePrev();
+    else if (e.key >= "1" && e.key <= "4") {
+      const q = activeQuestions[currentIndex];
+      if (!answers.has(q.id)) {
+        const optId = ["A", "B", "C", "D"][parseInt(e.key) - 1];
+        answerQuestion(optId);
+      }
+    }
+    else if (e.key === "Escape") {
+      renderLanding();
+    }
+  });
+}
+
+/* ===== WIRE EVENTS ===== */
 function wireEvents() {
-  checkButton.addEventListener("click", () => {
-    const question = questionsById.get(currentQuestionId);
-    if (!question || answers.has(question.id)) {
-      return;
-    }
-
-    const selected = document.querySelector('input[name="choice"]:checked');
-    if (!selected) {
-      statusBadge.textContent = "Pick one option first";
-      return;
-    }
-
-    answers.set(question.id, {
-      selectedOptionId: selected.value,
-      correct: selected.value === question.correct_option_id,
-    });
-    persistState();
-    renderQuestion();
-  });
-
-  nextButton.addEventListener("click", () => moveQuestion(1));
-  prevButton.addEventListener("click", () => moveQuestion(-1));
-  jumpFirstButton.addEventListener("click", () => {
-    const visibleQuestions = getVisibleQuestions();
-    if (!visibleQuestions.length) {
-      return;
-    }
-    currentQuestionId = visibleQuestions[0].id;
-    persistState();
-    renderQuestion();
-  });
-
-  restartButton.addEventListener("click", () => {
+  nextButton.addEventListener("click", moveNext);
+  prevButton.addEventListener("click", movePrev);
+  $("back-to-sections").addEventListener("click", renderLanding);
+  $("all-questions-btn").addEventListener("click", startAll);
+  $("mistakes-btn").addEventListener("click", startMistakes);
+  $("reset-session").addEventListener("click", resetSession);
+  $("reset-all-btn").addEventListener("click", () => {
+    if (!confirm("Reset all progress? This cannot be undone.")) return;
     answers.clear();
-    currentQuestionId = quiz.questions[0]?.id ?? null;
+    streak = 0;
+    bestStreak = 0;
     persistState();
-    renderQuestion();
+    renderLanding();
   });
-
-  chapterFilter.addEventListener("change", renderQuestion);
-  statusFilter.addEventListener("change", renderQuestion);
-  questionSearch.addEventListener("input", renderQuestion);
-
-  window.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight") {
-      moveQuestion(1);
-    }
-    if (event.key === "ArrowLeft") {
-      moveQuestion(-1);
-    }
-  });
+  setupSwipe();
+  setupKeyboard();
 }
 
-function showError(message) {
-  notice.classList.remove("hidden");
-  notice.classList.add("error");
-  notice.textContent = message;
-  statusBadge.textContent = "Load failed";
-  questionBadge.textContent = "Unable to load quiz";
-  questionTitle.textContent = "Serve the project locally and try again.";
-  sectionLabel.textContent = "";
-}
-
+/* ===== LOAD QUIZ ===== */
 async function loadQuiz() {
-  const quizSrc = body.dataset.quizSrc;
-  if (!quizSrc) {
-    showError("Missing data-quiz-src on the page.");
-    return;
-  }
-
+  const src = document.body.dataset.quizSrc;
+  if (!src) return;
   try {
-    const response = await fetch(quizSrc);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    quiz = await response.json();
-  } catch (error) {
-    showError(
-      `Failed to load quiz JSON from ${quizSrc}. Use "uv run main.py serve" and open /frontend/index.html.`
-    );
-    console.error(error);
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    quiz = await res.json();
+  } catch (err) {
+    document.body.innerHTML = `<div style="padding:2rem;text-align:center;color:var(--bad)">
+      Failed to load quiz. Run <code>uv run main.py serve</code> and open /frontend/</div>`;
+    console.error(err);
     return;
   }
 
-  document.title = quiz.title;
-  titleNode.textContent = quiz.title;
-  descriptionNode.textContent = quiz.description;
-  notice.classList.add("hidden");
-  statusBadge.textContent = "Choose an answer";
-
-  storageKey = `quiz-progress:${quiz.title}`;
-  questionsById = new Map(quiz.questions.map((question) => [question.id, question]));
-  const state = loadState();
-  answers = new Map(Object.entries(state.answers || {}));
-  currentQuestionId = state.currentQuestionId || (quiz.questions[0]?.id ?? null);
-
-  renderFilters();
-  setControlsDisabled(false);
-  renderQuestion();
+  questionsById = new Map(quiz.questions.map((q) => [q.id, q]));
+  restoreState();
+  buildSections();
+  renderLanding();
 }
 
+/* ===== INIT ===== */
 wireEvents();
 loadQuiz();

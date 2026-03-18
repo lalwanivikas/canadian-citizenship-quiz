@@ -3,99 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quiz Frontend</title>
+  <meta name="color-scheme" content="light dark">
+  <title>Canadian Citizenship Quiz</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body data-quiz-src="../data/quiz/full_quiz.json">
-  <div class="shell">
-    <aside class="sidebar card">
-      <div>
-        <p class="eyebrow">Practice Set</p>
-        <h1 id="quiz-title">Loading quiz…</h1>
-        <p id="quiz-description">Fetching quiz data from JSON.</p>
+
+  <!-- ===== SECTION PICKER (landing screen) ===== -->
+  <div class="screen" id="section-screen">
+    <header class="landing-header">
+      <h1>Canadian Citizenship Quiz</h1>
+      <p class="subtitle" id="landing-subtitle">472 questions across 13 chapters</p>
+      <div class="landing-stats" id="landing-stats"></div>
+    </header>
+
+    <div class="section-grid" id="section-grid"></div>
+
+    <div class="landing-actions">
+      <button class="primary big" id="all-questions-btn" type="button">All Questions</button>
+      <button class="ghost big" id="mistakes-btn" type="button">Mistakes Only</button>
+      <button class="ghost big danger" id="reset-all-btn" type="button">Reset Progress</button>
+    </div>
+  </div>
+
+  <!-- ===== QUIZ SCREEN ===== -->
+  <div class="screen hidden" id="quiz-screen">
+    <nav class="quiz-nav">
+      <button class="ghost icon-btn" id="back-to-sections" type="button" aria-label="Back to sections">&larr;</button>
+      <div class="nav-info">
+        <span class="nav-section" id="nav-section-title">Section</span>
+        <span class="nav-progress" id="nav-progress">0 / 0</span>
       </div>
+      <div class="streak-badge hidden" id="streak-badge">0</div>
+      <button class="ghost icon-btn reset-session-btn" id="reset-session" type="button" aria-label="Reset this session">↻</button>
+    </nav>
 
-      <div class="stats">
-        <div class="stat">
-          <strong id="total-value">0</strong>
-          Total
-        </div>
-        <div class="stat">
-          <strong id="score-value">0</strong>
-          Correct
-        </div>
-        <div class="stat">
-          <strong id="answered-value">0</strong>
-          Answered
-        </div>
-      </div>
+    <div class="quiz-progress-track">
+      <div class="quiz-progress-fill" id="progress-fill"></div>
+    </div>
 
-      <div class="progress-track" aria-hidden="true">
-        <div class="progress-bar" id="progress-bar"></div>
-      </div>
-
-      <div class="controls">
-        <div class="field">
-          <label for="chapter-filter">Chapter</label>
-          <select id="chapter-filter" disabled></select>
-        </div>
-        <div class="field">
-          <label for="status-filter">Status</label>
-          <select id="status-filter" disabled>
-            <option value="all">All questions</option>
-            <option value="unanswered">Unanswered</option>
-            <option value="incorrect">Incorrect</option>
-            <option value="correct">Correct</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="question-search">Search or Question #</label>
-          <input id="question-search" type="text" placeholder="e.g. 120 or citizenship oath" disabled>
-        </div>
-      </div>
-
-      <div class="nav-panel">
-        <div class="nav-top">
-          <span id="visible-count">0 visible</span>
-          <button class="ghost" id="jump-first" type="button" disabled>First Visible</button>
-        </div>
-        <div class="question-grid-wrap">
-          <div class="question-grid" id="question-grid"></div>
-        </div>
-      </div>
-    </aside>
-
-    <main class="main card">
-      <div class="panel-top">
-        <div>
-          <p class="eyebrow">Current Question</p>
-          <div class="badge" id="question-badge">Loading…</div>
-        </div>
-        <div class="badge" id="status-badge">Waiting for quiz data</div>
-      </div>
-
-      <div class="notice" id="app-notice">Loading quiz data…</div>
-      <div class="section-label" id="section-label"></div>
-      <h2 class="question-title" id="question-title">The quiz will appear once the JSON finishes loading.</h2>
-
-      <form id="quiz-form">
-        <div class="option-list" id="option-list"></div>
-      </form>
-
-      <div class="actions">
-        <button class="ghost" id="prev-button" type="button" disabled>Previous</button>
-        <button class="primary" id="check-button" type="button" disabled>Check Answer</button>
-        <button class="ghost" id="next-button" type="button" disabled>Next</button>
-        <button class="ghost" id="restart-button" type="button" disabled>Restart</button>
-      </div>
-
+    <div class="question-card card" id="question-card">
+      <div class="q-number" id="q-number">Q1</div>
+      <h2 class="question-title" id="question-title"></h2>
+      <div class="option-list" id="option-list"></div>
       <section class="feedback" id="feedback"></section>
+    </div>
 
-      <section class="summary hidden" id="summary">
-        <h2>Session Summary</h2>
-        <p id="summary-text"></p>
-      </section>
-    </main>
+    <div class="card-nav">
+      <button class="ghost" id="prev-button" type="button">&larr; Prev</button>
+      <span class="card-counter" id="card-counter">1 / 50</span>
+      <button class="ghost" id="next-button" type="button">Next &rarr;</button>
+    </div>
+
+    <div class="question-dots" id="question-dots"></div>
   </div>
 
   <script defer src="./quiz.js"></script>
